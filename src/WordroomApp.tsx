@@ -6,6 +6,7 @@ import './Wordroom.css'
 type Screen = 'menu' | 'create' | 'browse' | 'lobby' | 'game' | 'results'
 type Identity = { nickname: string; token: string }
 type AssembledLetter = { id: number; value: string; sourceIndex?: number }
+type PlayerResult = { playerToken: string; nickname: string; score: number; place: number; is_winner: boolean }
 
 type SocketCommand =
   | { kind: 'create'; sessionId: string; gameId: string; maxPlayers: number }
@@ -32,7 +33,7 @@ export default function WordroomApp() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState(modes[0].value)
-  const [duration, setDuration] = useState<number | ''>('')
+  const [duration, setDuration] = useState<number | ''>(60)
   const [maxPlayers, setMaxPlayers] = useState(2)
   const [games, setGames] = useState<GameInfo[]>([])
   const [filter, setFilter] = useState('')
@@ -43,13 +44,16 @@ export default function WordroomApp() {
   const [socketCommand, setSocketCommand] = useState<SocketCommand | null>(null)
   const [knownPlayers, setKnownPlayers] = useState<Record<string, string>>({})
   const [countdown, setCountdown] = useState<number | null>(null)
+  const [canCancelStart, setCanCancelStart] = useState(false)
   const [targetWord, setTargetWord] = useState('')
   const [assembledLetters, setAssembledLetters] = useState<AssembledLetter[]>([])
   const [typingValue, setTypingValue] = useState('')
   const [foundWords, setFoundWords] = useState<string[]>([])
   const [guessNotice, setGuessNotice] = useState('')
+  const [guessStatus, setGuessStatus] = useState<'idle' | 'pending' | 'valid' | 'invalid'>('idle')
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
   const [playerSummary, setPlayerSummary] = useState<{ score: number; place: number; is_winner: boolean } | null>(null)
+  const [playerResults, setPlayerResults] = useState<PlayerResult[]>([])
   const deadline = useRef<number | null>(null)
   const socket = useRef<WebSocket | null>(null)
   const typingInput = useRef<HTMLInputElement | null>(null)
@@ -110,8 +114,16 @@ export default function WordroomApp() {
             break
           case 'countdown':
             setCountdown(Number(payload.remainingSeconds ?? 5))
+            setCanCancelStart(payload.canCancel === true)
+            break
+          case 'countdown_cancelled':
+            setCountdown(null)
+            setCanCancelStart(false)
+            setNotice('Запуск отменён. Можно продолжить ждать игроков.')
             break
           case 'match_started':
+            setCountdown(null)
+            setCanCancelStart(false)
             if (typeof payload.target_word === 'string') setTargetWord(payload.target_word)
             const totalTime = typeof payload.duration === 'number' ? payload.duration : game?.durationSeconds
             if (totalTime === undefined) {
@@ -123,11 +135,24 @@ export default function WordroomApp() {
             setScreen('game')
             break
           case 'word_result':
-            setGuessNotice(({
+            {
+              const message = String(payload.message ?? '')
+              const notice = ({
               found_word: 'Слово найдено!',
               not_found_word: 'Такого слова нет в словаре.',
               repeated_word: 'Это слово уже было найдено.',
-            } as Record<string, string>)[String(payload.message)] ?? String(payload.message ?? 'Слово обработано'))
+              } as Record<string, string>)[message]
+                ?? (message === 'The letter is missing from the target word' ? 'В слове есть лишняя буква.' : message || 'Слово обработано')
+              const submittedWord = typeof payload.word === 'string' ? payload.word : ''
+
+              setGuessNotice(notice)
+              setGuessStatus(message === 'found_word' ? 'valid' : 'invalid')
+              if (message === 'found_word' && submittedWord) {
+                setFoundWords((items) => items.includes(submittedWord) ? items : [submittedWord, ...items])
+              }
+              setAssembledLetters([])
+              setTypingValue('')
+            }
             break
           case 'error':
             setNotice(String(payload.message ?? 'Ошибка соединения'))
@@ -143,6 +168,21 @@ export default function WordroomApp() {
               : null
 
             setPlayerSummary(normalizedSummary)
+            const leaderboard = Array.isArray(payload.leaderboard)
+              ? payload.leaderboard.flatMap((entry) => {
+                  if (!entry || typeof entry !== 'object') return []
+                  const result = entry as Record<string, unknown>
+                  if (typeof result.playerToken !== 'string') return []
+                  return [{
+                    playerToken: result.playerToken,
+                    nickname: typeof result.nickname === 'string' ? result.nickname : '',
+                    score: Number(result.score ?? 0),
+                    place: Number(result.place ?? 0),
+                    is_winner: Boolean(result.is_winner),
+                  }]
+                })
+              : []
+            setPlayerResults(leaderboard.sort((left, right) => left.place - right.place))
             setScreen('results')
             break
           }
@@ -178,6 +218,30 @@ export default function WordroomApp() {
   }, [screen])
 
   useEffect(() => {
+    if (screen !== 'lobby' || !game) return
+
+    let active = true
+    const gameId = game.id
+    const refreshLobbyGame = async () => {
+      try {
+        const latestGame = await gameApi.get(gameId)
+        if (active) {
+          setGame((current) => current?.id === gameId ? { ...current, ...latestGame } : current)
+        }
+      } catch {
+        // Keep the lobby usable if a refresh fails temporarily.
+      }
+    }
+
+    void refreshLobbyGame()
+    const interval = window.setInterval(() => void refreshLobbyGame(), 1500)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [screen, game?.id])
+
+  useEffect(() => {
     if (countdown === null || countdown <= 0) return
     const timeout = window.setTimeout(() => setCountdown((value) => (value === null ? null : value - 1)), 1000)
     return () => window.clearTimeout(timeout)
@@ -191,7 +255,7 @@ export default function WordroomApp() {
     setBusy(true)
     try {
       const created = await gameApi.create(mode, maxPlayers, duration === '' ? undefined : duration)
-      const joined = await gameApi.addPlayer(created.id, identity.token)
+      const joined = await gameApi.addPlayer(created.id, identity.token, identity.nickname.trim())
       const prepared = await gameApi.prepareSession(created.id)
       resetRoundState()
       setGame({ ...created, ...joined })
@@ -225,8 +289,22 @@ export default function WordroomApp() {
     }
     setBusy(true)
     try {
-      const prepared = await gameApi.findSession(item.id)
-      const joined = await gameApi.addPlayer(item.id, identity.token)
+      const joined = await gameApi.addPlayer(item.id, identity.token, identity.nickname.trim())
+
+      let prepared: PreparedSession | null = null
+      for (let attempt = 0; attempt < 15; attempt++) {
+        try {
+          prepared = await gameApi.findSession(item.id)
+          break
+        } catch {
+          await new Promise((resolve) => window.setTimeout(resolve, 400))
+        }
+      }
+
+      if (!prepared) {
+        throw new Error('Комната ещё не создана. Попробуйте присоединиться снова.')
+      }
+
       resetRoundState()
       setGame({ ...item, ...joined })
       setSession(prepared)
@@ -275,20 +353,52 @@ export default function WordroomApp() {
     const value = guess.trim()
     if (!value || !session || socket.current?.readyState !== WebSocket.OPEN) return
     setGuessNotice('Проверяем слово…')
+    setGuessStatus('pending')
     socket.current.send(JSON.stringify({
       type: 'send_word',
       payload: { sessionId: session.sessionId, word: value, playerToken: identity.token },
     }))
-    setFoundWords((items) => [value, ...items])
-    setAssembledLetters([])
-    setTypingValue('')
+  }
+
+  function startMatchEarly() {
+    if (
+      socketCommand?.kind !== 'create'
+      || !session
+      || game?.currentPlayers === 0
+      || socket.current?.readyState !== WebSocket.OPEN
+    ) return
+
+    socket.current.send(JSON.stringify({
+      type: 'start_session',
+      payload: { sessionId: session.sessionId, playerToken: identity.token },
+    }))
+    setNotice('Запускаем игру…')
+  }
+
+  function cancelMatchStart() {
+    if (
+      socketCommand?.kind !== 'create'
+      || !session
+      || !canCancelStart
+      || socket.current?.readyState !== WebSocket.OPEN
+    ) return
+
+    socket.current.send(JSON.stringify({
+      type: 'cancel_session_start',
+      payload: { sessionId: session.sessionId, playerToken: identity.token },
+    }))
+    setNotice('Отменяем запуск…')
   }
 
   function appendTypedLetters(value: string) {
     const letters = [...value]
       .filter((letter) => /\p{L}/u.test(letter))
       .map((letter) => ({ id: nextLetterId.current++, value: letter.toLocaleLowerCase('ru-RU') }))
-    if (letters.length) setAssembledLetters((current) => [...current, ...letters])
+    if (letters.length) {
+      setGuessStatus('idle')
+      setGuessNotice('')
+      setAssembledLetters((current) => [...current, ...letters])
+    }
   }
 
   async function copyCode() {
@@ -306,14 +416,23 @@ export default function WordroomApp() {
   function resetRoundState() {
     deadline.current = null
     setCountdown(null)
+    setCanCancelStart(false)
     setTargetWord('')
     setAssembledLetters([])
     setTypingValue('')
     setGuessNotice('')
+    setGuessStatus('idle')
     setFoundWords([])
     setSecondsLeft(null)
     setPlayerSummary(null)
+    setPlayerResults([])
   }
+
+  const ranking: PlayerResult[] = playerResults.length
+    ? playerResults
+    : playerSummary
+      ? [{ playerToken: identity.token, nickname: identity.nickname, ...playerSummary }]
+      : []
 
   return (
     <main className="wordroom">
@@ -404,7 +523,6 @@ export default function WordroomApp() {
                   <input
                     type="number"
                     value={duration}
-                    placeholder="По умолчанию"
                     onChange={(event) => setDuration(event.target.value === '' ? '' : Number(event.target.value))}
                   />
                   <small>секунд</small>
@@ -503,11 +621,12 @@ export default function WordroomApp() {
 
               <div className="wr-roster">
                 {Array.from({ length: game.maxPlayers }, (_, index) => {
-                  const value = Object.entries(knownPlayers)[index]
-                  if (value) {
-                    return <div className="wr-roster-row" key={value[0]}><span className="wr-roster-avatar">{value[1].slice(0, 1).toUpperCase()}</span><span className="wr-roster-name"><b>{value[1]}{value[0] === identity.token && <em>ВЫ</em>}</b><small>{value[0]}</small></span>{index === 0 && <Crown className="wr-crown" size={16} />}</div>
+                  const player = game.players?.[index]
+                  if (player) {
+                    const playerName = player.nickname || knownPlayers[player.playerToken] || 'Игрок'
+                    return <div className="wr-roster-row" key={player.playerToken}><span className="wr-roster-avatar">{playerName.slice(0, 1).toUpperCase()}</span><span className="wr-roster-name"><b>{formatPlayerHandle(playerName, player.playerToken)}{player.playerToken === identity.token && <em>ВЫ</em>}</b></span>{index === 0 && <Crown className="wr-crown" size={16} />}</div>
                   }
-                  return <div className="wr-roster-row wr-waiting" key={`wait-${index}`}><span className="wr-roster-avatar">{index + 1}</span><span className="wr-roster-name"><b>{index < game.currentPlayers ? 'Игрок подключён' : 'Ожидаем игрока'}</b><small>Токен скрыт сервером</small></span><span className="wr-waiting-dot" /></div>
+                  return <div className="wr-roster-row wr-waiting" key={`wait-${index}`}><span className="wr-roster-avatar">{index + 1}</span><span className="wr-roster-name"><b>Ожидаем игрока</b><small>ID появится после подключения</small></span><span className="wr-waiting-dot" /></div>
                 })}
               </div>
 
@@ -526,6 +645,16 @@ export default function WordroomApp() {
               <div className="wr-lobby-status">
                 {countdown !== null ? <><b className="wr-countdown">{countdown}</b><span>Игра скоро начнётся</span></> : <><span className="wr-orbit"><i /></span><span>{game.currentPlayers >= game.maxPlayers ? 'Все на месте' : `Ещё ${game.maxPlayers - game.currentPlayers} до старта`}</span></>}
               </div>
+              {socketCommand?.kind === 'create' && countdown === null && (
+                <button className="wr-primary wr-start-match" onClick={startMatchEarly} disabled={socketStatus !== 'connected' || game.currentPlayers === 0}>
+                  <ArrowRight size={16} />Начать игру
+                </button>
+              )}
+              {socketCommand?.kind === 'create' && countdown !== null && canCancelStart && (
+                <button className="wr-cancel-start" onClick={cancelMatchStart} disabled={socketStatus !== 'connected'}>
+                  <X size={15} />Отменить старт
+                </button>
+              )}
               <button className="wr-leave" onClick={() => void leaveGame()}><DoorOpen size={15} />Покинуть комнату</button>
             </aside>
           </div>
@@ -550,8 +679,11 @@ export default function WordroomApp() {
                   className={assembledLetters.some(({ sourceIndex }) => sourceIndex === index) ? 'selected' : ''}
                   aria-label={`Буква ${letter}`}
                   aria-pressed={assembledLetters.some(({ sourceIndex }) => sourceIndex === index)}
-                  disabled={assembledLetters.some(({ sourceIndex }) => sourceIndex === index)}
-                  onClick={() => {
+                  disabled={guessStatus === 'pending' || assembledLetters.some(({ sourceIndex }) => sourceIndex === index)}
+                    onClick={() => {
+                    if (guessStatus === 'pending') return
+                    setGuessStatus('idle')
+                    setGuessNotice('')
                     setAssembledLetters((current) => [...current, { id: nextLetterId.current++, value: letter, sourceIndex: index }])
                     typingInput.current?.focus()
                   }}
@@ -563,7 +695,7 @@ export default function WordroomApp() {
             <div className="wr-built-word">
               <form className="wr-built-word-form" onSubmit={submitGuess}>
                 <label htmlFor="wr-built-word-input">Найденное слово</label>
-                <div className="wr-built-word-field" onClick={() => typingInput.current?.focus()}>
+                <div className={`wr-built-word-field ${guessStatus}`} onClick={() => typingInput.current?.focus()}>
                   {assembledLetters.map(({ id, value }) => <span key={id}>{value}</span>)}
                   <input
                     ref={typingInput}
@@ -572,6 +704,7 @@ export default function WordroomApp() {
                     autoComplete="off"
                     autoCapitalize="none"
                     spellCheck={false}
+                    readOnly={guessStatus === 'pending'}
                     value={typingValue}
                     onChange={(event) => {
                       const value = event.currentTarget.value
@@ -606,13 +739,15 @@ export default function WordroomApp() {
                   onClick={() => {
                     setAssembledLetters([])
                     setTypingValue('')
+                    setGuessStatus('idle')
+                    setGuessNotice('')
                     typingInput.current?.focus()
                   }}
                 >
                   <X size={16} />
                 </button>
-                <button className="wr-primary wr-built-word-submit" type="submit" disabled={!guess.trim() || socketStatus !== 'connected'}>
-                  <Check size={17} />Проверить
+                <button className="wr-primary wr-built-word-submit" type="submit" disabled={!guess.trim() || socketStatus !== 'connected' || guessStatus === 'pending'}>
+                  {guessStatus === 'pending' ? <LoaderCircle className="spin" size={17} /> : <Check size={17} />}{guessStatus === 'pending' ? 'Проверяем…' : 'Проверить'}
                 </button>
               </form>
             </div>
@@ -638,13 +773,20 @@ export default function WordroomApp() {
           </div>
 
           <div className="wr-scores">
-            {playerSummary ? (
-              <div className={`wr-score-row ${playerSummary.is_winner ? 'winner' : ''}`}>
-                <b className="wr-place">{playerSummary.is_winner ? <Crown size={18} /> : <span>#{playerSummary.place}</span>}</b>
-                <span className="wr-score-player"><b>{identity.nickname || 'Игрок'}</b><small>{identity.token}</small></span>
-                <span className="wr-points"><b>{playerSummary.score}</b><small>очков</small></span>
-                <button className="wr-icon" aria-label="Раскрыть слова"><Check size={15} /></button>
-              </div>
+            {ranking.length ? (
+              ranking.map((result) => {
+                const isCurrentPlayer = result.playerToken === identity.token
+                const playerName = result.nickname || knownPlayers[result.playerToken]
+                  || (isCurrentPlayer ? identity.nickname || 'Игрок' : 'Игрок')
+
+                return (
+                  <div className={`wr-score-row ${result.is_winner ? 'winner' : ''} ${isCurrentPlayer ? 'current-player' : ''}`} key={result.playerToken}>
+                    <b className="wr-place">{result.is_winner ? <Crown size={18} aria-label="Победитель" /> : <span>#{result.place}</span>}</b>
+                    <span className="wr-score-player"><b>{formatPlayerHandle(playerName, result.playerToken)}{isCurrentPlayer && <em>ВЫ</em>}</b></span>
+                    <span className="wr-points"><b>{result.score}</b><small>очков</small></span>
+                  </div>
+                )
+              })
             ) : (
               <div className="wr-no-results">
                 <Crown size={22} />
@@ -669,4 +811,8 @@ export default function WordroomApp() {
 
 function formatTime(value: number): string {
   return `${Math.floor(value / 60).toString().padStart(2, '0')}:${Math.max(0, value % 60).toString().padStart(2, '0')}`
+}
+
+function formatPlayerHandle(nickname: string, playerToken: string): string {
+  return `${nickname.trim() || 'Игрок'}#${playerToken.slice(-5)}`
 }

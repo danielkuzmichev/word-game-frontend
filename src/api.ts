@@ -5,6 +5,7 @@ export interface GameInfo {
   durationSeconds: number
   currentPlayers: number
   freeSlots: number
+  players?: Array<{ playerToken: string; nickname: string }>
 }
 
 export interface PreparedSession {
@@ -15,7 +16,7 @@ export interface PreparedSession {
 }
 
 const apiBase = (import.meta.env.VITE_MATCHMAKING_URL ?? '').replace(/\/$/, '')
-export const websocketUrl = import.meta.env.VITE_WEBSOCKET_URL ?? 'ws://localhost:8080'
+export const websocketUrl = import.meta.env.VITE_WEBSOCKET_URL ?? 'ws://localhost:8081'
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${apiBase}${path}`, {
@@ -42,10 +43,10 @@ export const gameApi = {
     const { gameId, ...details } = created
     return { ...details, id: gameId }
   },
-  addPlayer: (id: string, playerToken: string) =>
+  addPlayer: (id: string, playerToken: string, nickname: string) =>
     request<GameInfo>(`/api/games/${encodeURIComponent(id)}/players`, {
       method: 'POST',
-      body: JSON.stringify({ playerToken }),
+      body: JSON.stringify({ playerToken, nickname }),
     }),
   removePlayer: (id: string, playerToken: string) =>
     request<GameInfo>(`/api/games/${encodeURIComponent(id)}/players`, {
