@@ -56,6 +56,7 @@ export default function WordroomApp() {
   const [playerResults, setPlayerResults] = useState<PlayerResult[]>([])
   const deadline = useRef<number | null>(null)
   const socket = useRef<WebSocket | null>(null)
+  const kickedByAdmin = useRef(false)
   const typingInput = useRef<HTMLInputElement | null>(null)
   const isComposing = useRef(false)
   const nextLetterId = useRef(0)
@@ -75,6 +76,7 @@ export default function WordroomApp() {
   useEffect(() => {
     if (!socketCommand) return
 
+    kickedByAdmin.current = false
     socket.current?.close()
     const connection = new WebSocket(websocketUrl)
     socket.current = connection
@@ -157,6 +159,15 @@ export default function WordroomApp() {
           case 'error':
             setNotice(String(payload.message ?? 'Ошибка соединения'))
             break
+          case 'admin_left':
+            kickedByAdmin.current = true
+            setNotice('Админ покинул игру')
+            setSocketCommand(null)
+            setGame(null)
+            setSession(null)
+            resetRoundState()
+            setScreen('menu')
+            break
           case 'summarize_results': {
             const summary = payload.summary as Record<string, unknown> | undefined
             const normalizedSummary = summary && typeof summary === 'object'
@@ -196,7 +207,9 @@ export default function WordroomApp() {
 
     connection.onerror = () => {
       setSocketStatus('offline')
-      setNotice('Не удалось подключиться к игровому серверу.')
+      if (!kickedByAdmin.current) {
+        setNotice('Не удалось подключиться к игровому серверу.')
+      }
     }
     connection.onclose = () => setSocketStatus('offline')
 
