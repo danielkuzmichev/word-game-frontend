@@ -3,6 +3,7 @@ export interface GameInfo {
   gameType: string
   maxPlayers: number
   durationSeconds: number
+  language?: string
   currentPlayers: number
   freeSlots: number
   players?: Array<{ playerToken: string; nickname: string }>
@@ -35,10 +36,15 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
 export const gameApi = {
   list: (gameType?: string) => request<{ games: GameInfo[] }>(`/api/games${gameType ? `?gameType=${encodeURIComponent(gameType)}` : ''}`),
-  create: async (gameType: string, maxPlayers: number, durationSeconds?: number) => {
+  create: async (gameType: string, maxPlayers: number, durationSeconds?: number, language = 'ru') => {
     const created = await request<Omit<GameInfo, 'id'> & { gameId: string }>('/api/games', {
       method: 'POST',
-      body: JSON.stringify({ gameType, maxPlayers, ...(durationSeconds === undefined ? {} : { durationSeconds }) }),
+      body: JSON.stringify({
+        gameType,
+        maxPlayers,
+        language,
+        ...(durationSeconds === undefined ? {} : { durationSeconds }),
+      }),
     })
     const { gameId, ...details } = created
     return { ...details, id: gameId }

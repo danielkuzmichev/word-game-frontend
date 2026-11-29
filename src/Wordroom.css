@@ -112,6 +112,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .wr-mode-option.active > i { border: 5px solid var(--green); background: white; }
 
 .wr-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin-bottom: 29px; }
+.wr-language-field { margin-bottom: 27px; }
+.wr-language-field select { height: 48px; padding: 0 14px; border: 1px solid var(--line); background: var(--light); color: var(--ink); }
 .wr-field { display: grid; align-content: start; gap: 8px; }
 .wr-number-unit, .wr-stepper { min-height: 48px; display: flex; align-items: center; border: 1px solid var(--line); background: var(--light); }
 .wr-number-unit input, .wr-stepper input, .wr-code-input { width: 100%; min-width: 0; height: 46px; padding: 0 14px; border: 0; outline: 0; color: var(--ink); background: transparent; font: 17px var(--mono); }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, Check, Clock3, Crown, DoorOpen, Gamepad2, LoaderCircle, Search, Settings2, Sparkles, Users, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Clock3, Crown, DoorOpen, Gamepad2, Languages, LoaderCircle, Search, Settings2, Sparkles, Users, X } from 'lucide-react'
 import { createPlayerToken, gameApi, websocketUrl, type GameInfo, type PreparedSession } from './api'
 import './Wordroom.css'
 
@@ -15,6 +15,12 @@ type SocketCommand =
 const modes = [
   { value: 'total_score', label: 'Сумма слов', mark: 'Σ', detail: 'Очко за каждое слово' },
   { value: 'unique_words_by_length', label: 'Уникальность', mark: '✳', detail: 'Слова без дублей' },
+]
+
+const languages = [
+  { value: 'ru', label: 'Русский' },
+  // { value: 'en', label: 'Английский' },
+  // { value: 'tr', label: 'Турецкий' },
 ]
 
 function loadIdentity(): Identity {
@@ -33,6 +39,7 @@ export default function WordroomApp() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState(modes[0].value)
+  const [language, setLanguage] = useState(languages[0].value)
   const [duration, setDuration] = useState<number | ''>(60)
   const [maxPlayers, setMaxPlayers] = useState(2)
   const [games, setGames] = useState<GameInfo[]>([])
@@ -267,7 +274,7 @@ export default function WordroomApp() {
     }
     setBusy(true)
     try {
-      const created = await gameApi.create(mode, maxPlayers, duration === '' ? undefined : duration)
+      const created = await gameApi.create(mode, maxPlayers, duration === '' ? undefined : duration, language)
       const joined = await gameApi.addPlayer(created.id, identity.token, identity.nickname.trim())
       const prepared = await gameApi.prepareSession(created.id)
       resetRoundState()
@@ -425,6 +432,7 @@ export default function WordroomApp() {
   }
 
   const modeLabel = (value?: string) => modes.find((item) => item.value === value)?.label ?? value ?? '—'
+  const languageLabel = (value?: string) => languages.find((item) => item.value === value)?.label ?? (value === 'ru' || !value ? 'Русский' : value)
 
   function resetRoundState() {
     deadline.current = null
@@ -528,6 +536,13 @@ export default function WordroomApp() {
                 </button>
               ))}
             </fieldset>
+
+            <label className="wr-field wr-language-field">
+              <span>Язык</span>
+              <select value={language} onChange={(event) => setLanguage(event.target.value)}>
+                {languages.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            </label>
 
             <div className="wr-form-row">
               <label className="wr-field">
@@ -653,6 +668,7 @@ export default function WordroomApp() {
               <p className="wr-eyebrow">ПРАВИЛА ПАРТИИ</p>
               <h2>{modeLabel(game.gameType)}</h2>
               <div className="wr-fact"><Clock3 size={16} /><span>Время матча</span><b>{game.durationSeconds} сек</b></div>
+              <div className="wr-fact"><Languages size={16} /><span>Язык</span><b>{languageLabel(game.language)}</b></div>
               <div className="wr-fact"><Users size={16} /><span>Игроков</span><b>{game.maxPlayers}</b></div>
               <div className="wr-fact"><Gamepad2 size={16} /><span>ID игры</span><b className="wr-mono">{game.id.slice(0, 12)}…</b></div>
               <div className="wr-lobby-status">
