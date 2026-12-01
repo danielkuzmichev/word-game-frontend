@@ -23,6 +23,8 @@ const languages = [
   // { value: 'tr', label: 'Турецкий' },
 ]
 
+const MAX_PLAYERS = 8
+
 function loadIdentity(): Identity {
   try {
     const value = localStorage.getItem('wordroom-player')
@@ -272,16 +274,18 @@ export default function WordroomApp() {
       setNotice('Введите имя игрока перед созданием комнаты.')
       return
     }
+    const playerLimit = Math.min(MAX_PLAYERS, Math.max(1, maxPlayers))
+    setMaxPlayers(playerLimit)
     setBusy(true)
     try {
-      const created = await gameApi.create(mode, maxPlayers, duration === '' ? undefined : duration, language)
+      const created = await gameApi.create(mode, playerLimit, duration === '' ? undefined : duration, language)
       const joined = await gameApi.addPlayer(created.id, identity.token, identity.nickname.trim())
       const prepared = await gameApi.prepareSession(created.id)
       resetRoundState()
       setGame({ ...created, ...joined })
       setSession(prepared)
       setKnownPlayers({ [identity.token]: identity.nickname.trim() })
-      setSocketCommand({ kind: 'create', sessionId: prepared.sessionId, gameId: created.id, maxPlayers })
+      setSocketCommand({ kind: 'create', sessionId: prepared.sessionId, gameId: created.id, maxPlayers: playerLimit })
       setScreen('lobby')
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Не удалось создать игру.')
@@ -561,8 +565,8 @@ export default function WordroomApp() {
                 <span>Количество игроков</span>
                 <span className="wr-stepper">
                   <button type="button" onClick={() => setMaxPlayers((value) => Math.max(1, value - 1))}>−</button>
-                  <input type="number" min={1} max={12} value={maxPlayers} onChange={(event) => setMaxPlayers(Math.max(1, Number(event.target.value) || 1))} />
-                  <button type="button" onClick={() => setMaxPlayers((value) => Math.min(12, value + 1))}>+</button>
+                  <input type="number" min={1} max={MAX_PLAYERS} value={maxPlayers} onChange={(event) => setMaxPlayers(Math.min(MAX_PLAYERS, Math.max(1, Number(event.target.value) || 1)))} />
+                  <button type="button" onClick={() => setMaxPlayers((value) => Math.min(MAX_PLAYERS, value + 1))}>+</button>
                 </span>
               </label>
             </div>
