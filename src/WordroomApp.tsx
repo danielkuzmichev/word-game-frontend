@@ -19,8 +19,8 @@ const modes = [
 
 const languages = [
   { value: 'ru', label: 'Русский' },
-  // { value: 'en', label: 'Английский' },
-  // { value: 'tr', label: 'Турецкий' },
+  { value: 'en', label: 'Английский' },
+  { value: 'tr', label: 'Турецкий' },
 ]
 
 const MAX_PLAYERS = 8
